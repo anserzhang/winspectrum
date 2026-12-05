@@ -397,6 +397,7 @@ tools/                 # 测量 / 提取 / 生成脚本（Python，需要 PIL、
 | `make_vu_assets.py` / `make_vu_panel.py` / `make_tray_icon.py` | 生成 `assets/` 里的资源 |
 | `make_loud_tone.py` / `make_dynamic_tone.py` / `make_steady_tone.py` / `make_test_tone.py` | 生成校准用的测试音 WAV |
 | `make_app_icon.py` | 把 `assets/winspectrum_icon.png`（1024 母版）打包成多分辨率 `assets/winspectrum.ico` |
+| `recolor_icon.py` | 把母版上半的珊瑚色脸改成深藏青、眼睛/腮红重新配色（`assets/winspectrum_icon_coral.png` 是改色前的原图） |
 | `wav_stats.py` / `list_audio_devices.py` | 量测试音、列音频设备 |
 
 DSP 和渲染部分不依赖 Windows，可以直接在 Linux/macOS 上跑单元测试或出预览图：
