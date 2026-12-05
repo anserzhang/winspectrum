@@ -154,6 +154,56 @@ fn vu电平随信号上升() {
     assert!(m2.level_db < -40.0, "静音后 VU 没回落: {}", m2.level_db);
 }
 
+/// VU 弹道：阶跃响应要慢、且不过冲（用户明确要求"摆得慢一点、阻尼大一点"）。
+#[test]
+fn vu指针弹道慢且不过冲() {
+    use winspectrum::vu::VuMeter;
+    let dt = 1.0 / 60.0;
+    let target_db = 0.0f32;
+    let rms = 10f32.powf(target_db / 20.0); // 0 dB
+    let mut m = VuMeter::new();
+    let start = m.level_db;
+    let mut t90 = f32::MAX;
+    let mut t99 = f32::MAX;
+    let mut peak = f32::MIN;
+    let mut prev = start;
+    let mut rising = true;
+    for i in 0..360 {
+        m.update(rms, dt);
+        let t = (i + 1) as f32 * dt;
+        let frac = (m.level_db - start) / (target_db - start);
+        if t90.is_finite() && t90 == f32::MAX && frac >= 0.90 {
+            t90 = t;
+        }
+        if t99 == f32::MAX && frac >= 0.99 {
+            t99 = t;
+        }
+        peak = peak.max(m.level_db);
+        // 上升阶段必须单调
+        if rising && m.level_db < prev - 1e-3 {
+            rising = false;
+            assert!(false, "指针在上升阶段回落了: t={t:.3}s level={:.2}", m.level_db);
+        }
+        prev = m.level_db;
+    }
+    // 上升不能太快：10%→90% 至少 0.30 s，到 99% 至少 0.55 s
+    assert!(t90 >= 0.30, "指针上升太快: t90={t90:.3}s");
+    assert!(t99 >= 0.55, "指针上升太快: t99={t99:.3}s");
+    // 阻尼：不能过冲
+    assert!(peak <= target_db + 0.1, "指针过冲了: peak={peak:.2} dB");
+    // 最终要跟到目标附近
+    assert!(m.level_db > target_db - 0.5, "指针没跟上: {}", m.level_db);
+
+    // 静音回落也要单调，不能来回晃
+    let mut prev = m.level_db;
+    for _ in 0..180 {
+        m.update(0.0, dt);
+        assert!(m.level_db <= prev + 1e-3, "回落时又弹回去了");
+        prev = m.level_db;
+    }
+    assert!(m.level_db < -40.0, "静音后 VU 没回落: {}", m.level_db);
+}
+
 #[test]
 fn vu表盘能画出内容() {
     use winspectrum::render::{Canvas, Rect};
