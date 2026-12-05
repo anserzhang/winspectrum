@@ -396,6 +396,7 @@ tools/                 # 测量 / 提取 / 生成脚本（Python，需要 PIL、
 | `extract_fb2k_assets.py` / `extract_vu_panel.py` | 从组件 DLL / .bin 里提取素材 |
 | `make_vu_assets.py` / `make_vu_panel.py` / `make_tray_icon.py` | 生成 `assets/` 里的资源 |
 | `make_loud_tone.py` / `make_dynamic_tone.py` / `make_steady_tone.py` / `make_test_tone.py` | 生成校准用的测试音 WAV |
+| `make_app_icon.py` | 把 `assets/winspectrum_icon.png`（1024 母版）打包成多分辨率 `assets/winspectrum.ico` |
 | `wav_stats.py` / `list_audio_devices.py` | 量测试音、列音频设备 |
 
 DSP 和渲染部分不依赖 Windows，可以直接在 Linux/macOS 上跑单元测试或出预览图：
@@ -466,3 +467,5 @@ foobar2000 可视化组件 **`foo_vis_vumeter`**（表盘素材 `08-5_onv.bin`�
   （`tools/make_vu_panel.py` + `tools/make_vu_assets.py`）；
 - `assets/plate.png`、`assets/led_on.png`、`assets/led_off.png`、`assets/tray.ico`
   是本项目自制/生成的，可自由使用。
+- `assets/winspectrum_icon.png` / `assets/winspectrum.ico`（应用图标）同样是本项目生成的，
+  风格参考了 **Clawd on Desk** 的应用图标（该图标著作权属其作者，此处只作风格参考，未复制其图形）。
