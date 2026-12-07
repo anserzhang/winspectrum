@@ -31,10 +31,10 @@ pub const DB_MAX: f32 = 24.0;
 /// 柱顶该有的"发红"观感不会因为量程变了就褪成黄绿。
 const GRADIENT_TOP_DB: f32 = 0.0;
 
-/// 左侧 dB 刻度栏宽度。
-const GUTTER: i32 = 34;
-/// 底部频率刻度栏高度。
-const AXIS_H: i32 = 13;
+/// 左侧 dB 标签浮层的宽度（悬浮时盖在绘图区左侧）。
+const LABEL_STRIP_W: i32 = 30;
+/// 底部频率标签浮层的高度（悬浮时盖在绘图区底部）。
+const LABEL_STRIP_H: i32 = 12;
 
 /// 面板底色（黑）。
 const C_BLACK: Rgba = Rgba::rgb(0x00, 0x00, 0x00);
@@ -47,8 +47,18 @@ const C_GRID: Rgba = Rgba::rgb(0x00, 0x00, 0x00);
 /// 实测 foobar2000 的格子约 8.8 x 7.5 屏幕像素（面板更窄时按比例更细），
 /// 这里取 7 逻辑像素，渲染到 125% 缩放屏上约 8.75 像素，比例与组件一致。
 const GRID_H_PITCH: i32 = 7;
-/// 刻度文字（白）。
-const C_LABEL: Rgba = Rgba::rgb(0xFF, 0xFF, 0xFF);
+/// dB 刻度文字（负数段：冷白，压得住底下的彩色柱体）。
+const C_DB_LABEL: Rgba = Rgba::rgb(0xC2, 0xD2, 0xE6);
+/// 0 dB 参考刻度（琥珀色，和频谱在 0 dB 处的橙红呼应）。
+const C_DB_ZERO: Rgba = Rgba::rgb(0xFF, 0xC9, 0x6B);
+/// 0 dB 以上的刻度（珊瑚红）。
+const C_DB_OVER: Rgba = Rgba::rgb(0xFF, 0x9E, 0x8A);
+/// 频率刻度文字（比 dB 列更暗一档，两层信息不打架）。
+const C_HZ_LABEL: Rgba = Rgba::rgb(0x9F, 0xB4, 0xCC);
+/// 毛玻璃的底色（深蓝黑半透明）。
+const C_FROST: Rgba = Rgba::rgb(0x0C, 0x11, 0x1C);
+/// 毛玻璃边缘的一线高光。
+const C_FROST_EDGE: Rgba = Rgba::rgb(0xFF, 0xFF, 0xFF);
 /// 峰值条。
 const C_PEAK: Rgba = Rgba::rgb(0xFF, 0xFF, 0xFF);
 
@@ -110,6 +120,10 @@ impl SpectrumFb2k {
     }
 
     /// 画频谱。bands/peaks 为 0..1 的电平。
+    ///
+    /// `axis_alpha` 是坐标轴浮层的显现程度（0 = 完全隐藏，1 = 完全浮现）：
+    /// 鼠标悬停在窗口上时由 app 侧插值过来。浮层是盖在绘图区上的，
+    /// **不会挪动频谱本身的位置**。
     pub fn draw(
         &mut self,
         canvas: &mut Canvas,
@@ -117,6 +131,7 @@ impl SpectrumFb2k {
         bands: &[f32],
         peaks: &[f32],
         show_peaks: bool,
+        axis_alpha: f32,
     ) {
         if area.w <= 0 || area.h <= 0 {
             return;
@@ -166,26 +181,28 @@ impl SpectrumFb2k {
         // 黑网格线压在柱体之上（与组件一致，柱子被切成一段段颗粒）
         draw_grid(canvas, plot, n, pitch);
 
-        if !show_peaks {
-            return;
+        if show_peaks {
+            // 白色峰值条：短横条，画在格子宽度内（与组件一致）
+            for i in 0..n {
+                let p = peaks[i].clamp(0.0, 1.0);
+                if p <= 0.004 {
+                    continue;
+                }
+                let bx0 = band_x(plot, i, pitch) + 1;
+                let bx1 = band_x(plot, i + 1, pitch);
+                if bx1 <= bx0 {
+                    continue;
+                }
+                let y = plot.y + plot.h - 1 - (p * plot.h as f32).round() as i32;
+                for x in bx0..bx1 {
+                    canvas.blend(x, y, C_PEAK);
+                    canvas.blend(x, y - 1, C_PEAK);
+                }
+            }
         }
-        // 白色峰值条：短横条，画在格子宽度内（与组件一致）
-        for i in 0..n {
-            let p = peaks[i].clamp(0.0, 1.0);
-            if p <= 0.004 {
-                continue;
-            }
-            let bx0 = band_x(plot, i, pitch) + 1;
-            let bx1 = band_x(plot, i + 1, pitch);
-            if bx1 <= bx0 {
-                continue;
-            }
-            let y = plot.y + plot.h - 1 - (p * plot.h as f32).round() as i32;
-            for x in bx0..bx1 {
-                canvas.blend(x, y, C_PEAK);
-                canvas.blend(x, y - 1, C_PEAK);
-            }
-        }
+
+        // 坐标轴浮层：最后画，盖在柱体之上（毛玻璃 + 刻度文字）
+        draw_axis_overlay(canvas, area, axis_alpha);
     }
 }
 
@@ -215,20 +232,15 @@ fn draw_grid(canvas: &mut Canvas, plot: Rect, n: usize, pitch: f32) {
     }
 }
 
-/// 绘图区（去掉左侧刻度栏与底部频率轴）。
+/// 绘图区：占满整个频谱区域。
+///
+/// 坐标轴刻度改成"鼠标悬停时以毛玻璃浮层浮现"，不再在左侧/底部预留固定栏位，
+/// 所以频谱本身是居中铺满的；浮层浮现时也只是盖在上面，不会挪动频谱的位置。
 fn plot_rect(area: Rect) -> Rect {
-    Rect {
-        x: area.x + GUTTER,
-        y: area.y,
-        w: area.w - GUTTER,
-        h: area.h - AXIS_H,
-    }
+    area
 }
 
-/// 静态层：黑底 + 灰格网格底 + 两侧刻度文字。
-///
-/// 注意这里**不画**黑网格线：网格线要在柱体之后画（见 `draw_grid`），
-/// 否则柱体会把线盖住，丢掉组件那种"柱子被切成颗粒"的质感。
+/// 静态层：黑底 + 灰格网格底（刻度文字不在这一层，是浮层画的）。
 fn build_static(area: Rect) -> Vec<u8> {
     let w = area.w as u32;
     let h = area.h as u32;
@@ -258,11 +270,44 @@ fn build_static(area: Rect) -> Vec<u8> {
     // 绘图区：深灰格子底
     c.fill_rect(plot, C_CELL);
 
+    c.px
+}
+
+/// 坐标轴浮层：鼠标悬停在窗口上时，以 Win11 那种亚克力毛玻璃的方式浮现。
+///
+/// 只画两块：左侧一条 dB 刻度、底部一条频率刻度。两块都是"先模糊底下的柱体、
+/// 再叠一层半透明深色"，所以浮在频谱上时底下是毛的，不会糊成一团。
+fn draw_axis_overlay(canvas: &mut Canvas, area: Rect, alpha: f32) {
+    let alpha = alpha.clamp(0.0, 1.0);
+    if alpha <= 0.02 || area.w <= 0 || area.h <= 0 {
+        return;
+    }
+    let a255 = (alpha * 255.0).round() as u8;
+
+    let strip_w = LABEL_STRIP_W.min(area.w);
+    let strip_h = LABEL_STRIP_H.min(area.h);
+    // 左侧 dB 条止步于频率条上沿，两块浮层不重叠，角上不会出现两层字叠在一起
+    let left = Rect {
+        x: area.x,
+        y: area.y,
+        w: strip_w,
+        h: area.h - strip_h,
+    };
+    let bottom = Rect {
+        x: area.x,
+        y: area.y + area.h - strip_h,
+        w: area.w,
+        h: strip_h,
+    };
+    frost(canvas, left, alpha);
+    frost(canvas, bottom, alpha);
+
     // 左侧 dB 刻度
+    let th = font::text_height(1) as i32;
     let mut db = DB_MAX;
     while db >= DB_MIN {
         let t = (db - DB_MIN) / (DB_MAX - DB_MIN);
-        let y = plot.y + plot.h - (t * plot.h as f32).round() as i32;
+        let y = area.y + area.h - (t * area.h as f32).round() as i32;
         let label = if db > 0.0 {
             format!("+{}", db as i32)
         } else if db == 0.0 {
@@ -270,19 +315,20 @@ fn build_static(area: Rect) -> Vec<u8> {
         } else {
             format!("{}", db as i32)
         };
+        let color = if db > 0.0 {
+            C_DB_OVER
+        } else if db == 0.0 {
+            C_DB_ZERO
+        } else {
+            C_DB_LABEL
+        };
         let tw = font::text_width(&label, 1) as i32;
-        let th = font::text_height(1) as i32;
-        // 顶端那条 "+24" 正好压在绘图区上沿，往上半个字高会被裁掉，
-        // 这里把它压回可视范围内（其余刻度照旧以刻线为中心）。
-        let ty = (y - th / 2).max(area.y);
-        font::draw_text(
-            &mut c,
-            plot.x - 3 - tw,
-            ty,
-            &label,
-            C_LABEL,
-            1,
-        );
+        // 顶端那条 "+24" 正好压在绘图区上沿，往上半个字高会被裁掉；
+        // 底端那几条则要收在频率条之上，免得和频率数字撞在一起。
+        let ty = (y - th / 2)
+            .max(area.y)
+            .min(area.y + area.h - strip_h - th);
+        label_text(canvas, area.x + strip_w - 4 - tw, ty, &label, color, a255);
         db -= 6.0;
     }
 
@@ -294,12 +340,51 @@ fn build_static(area: Rect) -> Vec<u8> {
         if t < 0.0 || t > 1.0 {
             continue;
         }
-        let x = plot.x + (t * plot.w as f32).round() as i32;
+        let x = area.x + (t * area.w as f32).round() as i32;
         let tw = font::text_width(label, 1) as i32;
         let mut tx = x - tw / 2;
-        tx = tx.clamp(plot.x, plot.x + plot.w - tw);
-        font::draw_text(&mut c, tx, plot.y + plot.h + 3, label, C_LABEL, 1);
+        tx = tx.clamp(area.x + 1, area.x + area.w - tw - 1);
+        label_text(
+            canvas,
+            tx,
+            area.y + area.h - strip_h + 2,
+            label,
+            C_HZ_LABEL,
+            a255,
+        );
     }
+}
 
-    c.px
+/// 毛玻璃：先把底下那块模糊掉，再叠一层半透明深色（Win11 亚克力观感）。
+fn frost(canvas: &mut Canvas, r: Rect, alpha: f32) {
+    if alpha <= 0.02 || r.w <= 0 || r.h <= 0 {
+        return;
+    }
+    let radius = (alpha * 6.0).round() as i32;
+    canvas.blur_rect(r, radius, 2);
+    canvas.fill_rect(r, C_FROST.with_alpha((alpha * 128.0) as u8));
+    // 玻璃边缘一线高光
+    let edge_a = (alpha * 34.0) as u8;
+    if edge_a > 0 {
+        let c = C_FROST_EDGE.with_alpha(edge_a);
+        for y in r.y..r.y + r.h {
+            canvas.blend(r.x + r.w - 1, y, c);
+        }
+        for x in r.x..r.x + r.w {
+            canvas.blend(x, r.y, c);
+        }
+    }
+}
+
+/// 带阴影的刻度文字：深底和亮柱上都能看清。
+fn label_text(canvas: &mut Canvas, x: i32, y: i32, text: &str, color: Rgba, alpha: u8) {
+    font::draw_text(
+        canvas,
+        x + 1,
+        y + 1,
+        text,
+        Rgba::rgba(0, 0, 0, (alpha as f32 * 0.62) as u8),
+        1,
+    );
+    font::draw_text(canvas, x, y, text, color.with_alpha(alpha), 1);
 }

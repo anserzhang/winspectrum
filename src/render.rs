@@ -143,6 +143,41 @@ impl Canvas {
         }
     }
 
+    /// 就地把一块矩形区域做盒式模糊（毛玻璃背景用）。
+    ///
+    /// 画布是预乘 alpha，模糊预乘值才是正确的做法：透明边缘不会被拉出黑边。
+    /// `passes` 遍水平 + 垂直的盒式滤波，半径越大越糊。
+    pub fn blur_rect(&mut self, r: Rect, radius: i32, passes: u32) {
+        let radius = radius.max(0) as usize;
+        if radius == 0 || passes == 0 {
+            return;
+        }
+        let x0 = r.x.max(0) as usize;
+        let y0 = r.y.max(0) as usize;
+        let x1 = (r.x + r.w).min(self.w as i32) as usize;
+        let y1 = (r.y + r.h).min(self.h as i32) as usize;
+        if x1 <= x0 + 1 || y1 <= y0 + 1 {
+            return;
+        }
+        let w = x1 - x0;
+        let h = y1 - y0;
+        let mut buf = vec![0u8; w * h * 4];
+        for row in 0..h {
+            let s = ((y0 + row) * self.w as usize + x0) * 4;
+            let d = row * w * 4;
+            buf[d..d + w * 4].copy_from_slice(&self.px[s..s + w * 4]);
+        }
+        let mut tmp = vec![0u8; w * h * 4];
+        for _ in 0..passes {
+            blur_h(&buf, &mut tmp, w, h, radius);
+            blur_v(&tmp, &mut buf, w, h, radius);
+        }
+        for row in 0..h {
+            let d = ((y0 + row) * self.w as usize + x0) * 4;
+            self.px[d..d + w * 4].copy_from_slice(&buf[row * w * 4..(row + 1) * w * 4]);
+        }
+    }
+
     /// 按渐变停靠点取色：t=0 表示区域底部，t=1 表示顶部。
     pub fn gradient_at(stops: &[Rgba], t: f32) -> Rgba {
         if stops.is_empty() {
@@ -258,4 +293,41 @@ pub fn split_vertical(area: Rect, top_ratio: f32) -> (Rect, Rect) {
         h: area.h - top_h,
     };
     (top, bottom)
+}
+
+/// 水平方向的盒式模糊（就地写进 dst）。用前缀和，复杂度与半径无关。
+fn blur_h(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
+    let mut pre = vec![0u32; w + 1];
+    for y in 0..h {
+        let row = y * w * 4;
+        for c in 0..4 {
+            pre[0] = 0;
+            for x in 0..w {
+                pre[x + 1] = pre[x] + src[row + x * 4 + c] as u32;
+            }
+            for x in 0..w {
+                let a = x.saturating_sub(radius);
+                let b = (x + radius + 1).min(w);
+                dst[row + x * 4 + c] = ((pre[b] - pre[a]) / (b - a) as u32) as u8;
+            }
+        }
+    }
+}
+
+/// 垂直方向的盒式模糊（就地写进 dst）。
+fn blur_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
+    let mut pre = vec![0u32; h + 1];
+    for x in 0..w {
+        for c in 0..4 {
+            pre[0] = 0;
+            for y in 0..h {
+                pre[y + 1] = pre[y] + src[(y * w + x) * 4 + c] as u32;
+            }
+            for y in 0..h {
+                let a = y.saturating_sub(radius);
+                let b = (y + radius + 1).min(h);
+                dst[(y * w + x) * 4 + c] = ((pre[b] - pre[a]) / (b - a) as u32) as u8;
+            }
+        }
+    }
 }

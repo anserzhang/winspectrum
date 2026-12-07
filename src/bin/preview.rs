@@ -69,6 +69,7 @@ fn main() -> std::io::Result<()> {
         &an.fine_bands,
         &an.fine_peaks,
         cfg.show_peaks,
+        1.0,
     );
 
     // 下：左右两个 TEAC VU 表（并拢，中间不留缝）

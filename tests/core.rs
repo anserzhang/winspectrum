@@ -204,6 +204,40 @@ fn vu指针弹道慢且不过冲() {
     assert!(m.level_db < -40.0, "静音后 VU 没回落: {}", m.level_db);
 }
 
+/// 坐标轴浮层：默认隐藏；浮现时是**盖在上面**，频谱本身不能被挪动。
+#[test]
+fn 坐标轴浮层不挪动频谱() {
+    use winspectrum::spectrum_fb2k::SpectrumFb2k;
+    let w = 400usize;
+    let h = 200usize;
+    let area = Rect { x: 0, y: 0, w: w as i32, h: h as i32 };
+    let bands = vec![0.55f32; 100];
+    let peaks = vec![0.0f32; 100];
+
+    let mut hidden = Canvas::new(w as u32, h as u32);
+    SpectrumFb2k::new().draw(&mut hidden, area, &bands, &peaks, true, 0.0);
+    let mut shown = Canvas::new(w as u32, h as u32);
+    SpectrumFb2k::new().draw(&mut shown, area, &bands, &peaks, true, 1.0);
+
+    // 绘图区中部（远离左侧 dB 条和底部频率条）必须逐像素一致
+    for y in 0..h - 12 {
+        for x in 40..w - 40 {
+            let i = (y * w + x) * 4;
+            assert_eq!(
+                hidden.px[i..i + 4],
+                shown.px[i..i + 4],
+                "浮层把频谱挪动了: ({x},{y})"
+            );
+        }
+    }
+    // 左侧刻度条区域必须有变化（刻度字 + 毛玻璃）
+    let i = (100 * w + 6) * 4;
+    assert_ne!(hidden.px[i..i + 4], shown.px[i..i + 4], "左侧 dB 刻度没有浮现");
+    // 底部频率条区域必须有变化
+    let j = ((h - 4) * w + 200) * 4;
+    assert_ne!(hidden.px[j..j + 4], shown.px[j..j + 4], "底部频率刻度没有浮现");
+}
+
 #[test]
 fn vu表盘能画出内容() {
     use winspectrum::render::{Canvas, Rect};

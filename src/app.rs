@@ -124,6 +124,10 @@ struct AppState {
     vu_peak_ptr: f32,
     /// VU 诊断：上一次写进日志的峰值
     vu_peak_logged: f32,
+    /// 坐标轴浮层的显现程度（0 = 隐藏，1 = 完全浮现）。
+    ///
+    /// 鼠标不在窗口里时是 0，移进来后平滑涨到 1；移出去再平滑落回去。
+    axis_alpha: f32,
 }
 
 /// 鼠标拖动状态。
@@ -466,6 +470,7 @@ pub fn run(cfg: Config, rx: Receiver<crate::audio::AudioChunk>, init_rx: Receive
                 vu_peak_dbfs: -120.0,
                 vu_peak_ptr: -120.0,
                 vu_peak_logged: -120.0,
+                axis_alpha: 0.0,
             });
         });
 
@@ -950,6 +955,22 @@ unsafe fn render_frame(hwnd: HWND) {
         let dt = now.duration_since(st.last).as_secs_f32().clamp(0.001, 0.2);
         st.last = now;
 
+        // 坐标轴浮层：鼠标在窗口里就浮现，移出去就淡回去。
+        // 叠加层模式下大部分区域是穿透的，收不到 WM_MOUSEMOVE，
+        // 所以直接问系统光标现在落在哪儿。
+        let mut cursor = POINT::default();
+        let mut win_rect = RECT::default();
+        let inside = GetCursorPos(&mut cursor).is_ok()
+            && GetWindowRect(hwnd, &mut win_rect).is_ok()
+            && cursor.x >= win_rect.left
+            && cursor.x < win_rect.right
+            && cursor.y >= win_rect.top
+            && cursor.y < win_rect.bottom;
+        let target = if inside { 1.0f32 } else { 0.0f32 };
+        // 浮现快一点（0.09 s），淡出慢一点（0.30 s），接近 Win11 自动隐藏栏的手感
+        let tau = if target > st.axis_alpha { 0.09 } else { 0.30 };
+        st.axis_alpha += (target - st.axis_alpha) * (1.0 - (-dt / tau).exp());
+
         // 设备换了（换了耳机/改了采样率）就重建分析器
         let rate = crate::audio::SAMPLE_RATE.load(std::sync::atomic::Ordering::Relaxed) as f32;
         if rate > 0.0 && (rate - st.analyzer.device_rate()).abs() > 1.0 {
@@ -1060,6 +1081,7 @@ unsafe fn render_frame(hwnd: HWND) {
                         &st.analyzer.fine_bands,
                         &st.analyzer.fine_peaks,
                         st.cfg.show_peaks,
+                        st.axis_alpha,
                     );
                 } else {
                     st.canvas.draw_spectrum(
@@ -1085,6 +1107,7 @@ unsafe fn render_frame(hwnd: HWND) {
                         &st.analyzer.fine_bands,
                         &st.analyzer.fine_peaks,
                         st.cfg.show_peaks,
+                        st.axis_alpha,
                     );
                 } else {
                     st.canvas.draw_spectrum(
