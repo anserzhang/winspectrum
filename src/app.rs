@@ -1027,7 +1027,6 @@ unsafe fn render_frame(hwnd: HWND) {
 
         // 顶部菜单栏（可拖动窗口 / 等比缩放）
         let bar_h = if st.cfg.menu_bar { crate::menubar::BAR_H } else { 0 };
-        st.bar.layout(w as i32);
         let content = Rect {
             x: 0,
             y: bar_h,
@@ -1053,6 +1052,8 @@ unsafe fn render_frame(hwnd: HWND) {
         } else {
             (content.w, content.x, 0, 0)
         };
+        // 菜单栏和下方内容带**同宽同位**，两侧不会比下面的内容"突出"。
+        st.bar.layout(x0, total);
         let spec_area = Rect {
             x: x0,
             y: content.y,
@@ -1160,12 +1161,12 @@ unsafe fn render_frame(hwnd: HWND) {
             }
         }
 
-        // 顶部菜单栏画在最上层
+        // 顶部菜单栏画在最上层（和下方内容带同宽同位）
         if st.cfg.menu_bar {
             let bar_area = Rect {
-                x: 0,
+                x: x0,
                 y: 0,
-                w: w as i32,
+                w: total,
                 h: bar_h,
             };
             st.bar.draw(

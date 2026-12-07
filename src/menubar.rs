@@ -87,9 +87,12 @@ pub struct Button {
     pub icon: Icon,
 }
 
-/// 菜单栏当前布局（按钮位置随窗口宽度变）。
+/// 菜单栏当前布局（按钮位置随内容带宽变）。
 #[derive(Debug, Clone)]
 pub struct MenuBar {
+    /// 菜单栏所占的内容带（窗口坐标）：和下方频谱/VU 同宽同位，
+    /// 所以两侧不会比下面的内容"突出"。
+    pub rect: Rect,
     pub buttons: Vec<Button>,
     /// 缩放手柄的矩形（位于菜单栏最右端）。
     pub grip: Rect,
@@ -100,6 +103,12 @@ pub struct MenuBar {
 impl Default for MenuBar {
     fn default() -> Self {
         MenuBar {
+            rect: Rect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: BAR_H,
+            },
             buttons: Vec::new(),
             grip: Rect {
                 x: 0,
@@ -132,14 +141,23 @@ const GAP: i32 = 5;
 const PAD: i32 = 8;
 
 impl MenuBar {
-    /// 按窗口宽度重排按钮（从右往左放：缩放手柄在最右）。
-    pub fn layout(&mut self, width: i32) {
+    /// 按内容带重排按钮（从右往左放：缩放手柄在最右）。
+    ///
+    /// `x0` 是内容带左边界（窗口坐标），`width` 是带宽 —— 菜单栏和下方的
+    /// 频谱 / VU 表带严格同宽同位，两侧不会比下面的内容"突出"。
+    pub fn layout(&mut self, x0: i32, width: i32) {
         self.buttons.clear();
         self.steppers.clear();
+        self.rect = Rect {
+            x: x0,
+            y: 0,
+            w: width,
+            h: BAR_H,
+        };
         // 最右：缩放手柄
         let grip_w = 20;
         self.grip = Rect {
-            x: width - grip_w,
+            x: x0 + width - grip_w,
             y: 0,
             w: grip_w,
             h: BAR_H,
@@ -156,8 +174,8 @@ impl MenuBar {
         ];
         let mut x = self.grip.x - GAP - BTN_W;
         for (action, icon) in items {
-            if x - BTN_W < 120 {
-                break; // 窗口太窄就少放几个
+            if x - BTN_W < x0 + 120 {
+                break; // 内容带太窄就少放几个
             }
             self.buttons.push(Button {
                 rect: Rect {
@@ -173,7 +191,7 @@ impl MenuBar {
         }
 
         // 站名右边放增益步进器（频谱 / VU），放不下就依次省略
-        let title_end = PAD + 16 + font::text_width(TITLE, 1) as i32;
+        let title_end = x0 + PAD + 16 + font::text_width(TITLE, 1) as i32;
         let buttons_left = self
             .buttons
             .last()
@@ -237,8 +255,8 @@ impl MenuBar {
     }
 
     /// 是否点在菜单栏范围内（用于判定"拖动窗口"）。
-    pub fn in_bar(&self, _x: i32, y: i32) -> bool {
-        y >= 0 && y < BAR_H
+    pub fn in_bar(&self, x: i32, y: i32) -> bool {
+        self.rect.contains(x, y)
     }
 
     /// 画菜单栏。

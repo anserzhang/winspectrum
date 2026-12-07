@@ -92,7 +92,7 @@ fn main() -> std::io::Result<()> {
 
     // 顶：菜单栏（和主窗口同一份绘制代码）
     let mut bar = MenuBar::default();
-    bar.layout(w as i32);
+    bar.layout(0, w as i32);
     bar.draw(
         &mut canvas,
         Rect { x: 0, y: 0, w: w as i32, h: BAR_H },
