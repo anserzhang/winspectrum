@@ -18,6 +18,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::analyzer::Analyzer;
+use crate::autolevel::AutoLevel;
 use crate::config::{Config, Mode, SpectrumStyle, VuStyle, WindowMode};
 use crate::menubar::{BarAction, MenuBar, Param};
 use crate::render::{Canvas, Rect, Rgba};
@@ -118,16 +119,44 @@ struct AppState {
     hover: Option<BarAction>,
     /// 正在进行的拖动（移动窗口 / 等比缩放）
     drag: Option<Drag>,
-    /// VU 诊断：本次运行见到的最大原始电平（dBFS）
-    vu_peak_dbfs: f32,
-    /// VU 诊断：本次运行指针到过的最高读数（dB）
-    vu_peak_ptr: f32,
-    /// VU 诊断：上一次写进日志的峰值
-    vu_peak_logged: f32,
+    /// 自动参考电平：慢速跟踪节目平均电平，给出归一化修正量。
+    auto: AutoLevel,
+    /// 电平诊断：统计窗口累计时间（秒）
+    diag_t: f32,
+    /// 电平诊断：本窗口内指针读数的最低值
+    diag_min: f32,
+    /// 电平诊断：本窗口内指针读数的最高值
+    diag_max: f32,
     /// 坐标轴浮层的显现程度（0 = 隐藏，1 = 完全浮现）。
     ///
     /// 鼠标不在窗口里时是 0，移进来后平滑涨到 1；移出去再平滑落回去。
     axis_alpha: f32,
+}
+
+impl AppState {
+    /// 频谱额外叠加的修正量（dB）。
+    ///
+    /// 自动模式：归一化修正量（整体音量被抵消，柱高不随音源音量漂）。
+    /// 绝对模式：0（`input_gain_db` 自己就是全部）。
+    fn spectrum_extra_db(&self) -> f32 {
+        if self.cfg.auto_level {
+            self.auto.correction_db()
+        } else {
+            0.0
+        }
+    }
+
+    /// VU 额外叠加的修正量（dB）。
+    ///
+    /// 自动模式：同一份归一化修正量，指针和频谱用同一个零点。
+    /// 绝对模式：回环衰减补偿（VU 与频谱同一把尺子）。
+    fn vu_extra_db(&self) -> f32 {
+        if self.cfg.auto_level {
+            self.auto.correction_db()
+        } else {
+            self.cfg.input_gain_db
+        }
+    }
 }
 
 /// 鼠标拖动状态。
@@ -184,6 +213,8 @@ pub enum Action {
     RestoreWindow,
     /// 调 dB 增益（目标，增益变化量）
     AdjustGain(Param, f32),
+    /// 切换自动电平（音源音量自适应）
+    ToggleAutoLevel,
     OpenConfigDir,
     OpenLog,
     Quit,
@@ -205,6 +236,7 @@ pub struct UiState {
     pub show_peaks: bool,
     pub show_vu: bool,
     pub menu_bar: bool,
+    pub auto_level: bool,
 }
 
 /// 读取当前状态（菜单打勾用）。
@@ -220,6 +252,7 @@ pub fn ui_state() -> UiState {
                 show_peaks: st.cfg.show_peaks,
                 show_vu: st.cfg.show_vu,
                 menu_bar: st.cfg.menu_bar,
+                auto_level: st.cfg.auto_level,
             },
             None => UiState {
                 mode: Mode::Spectrum,
@@ -230,6 +263,7 @@ pub fn ui_state() -> UiState {
                 show_peaks: true,
                 show_vu: true,
                 menu_bar: true,
+                auto_level: true,
             },
         }
     })
@@ -258,6 +292,7 @@ pub fn action_name(action: Action) -> &'static str {
         Action::Minimize => "最小化（隐藏窗口）",
         Action::RestoreWindow => "恢复窗口",
         Action::AdjustGain(_, _) => "调整 dB 增益",
+        Action::ToggleAutoLevel => "切换自动电平",
         Action::OpenConfigDir => "打开配置目录",
         Action::OpenLog => "打开日志文件",
         Action::Quit => "退出",
@@ -361,10 +396,35 @@ pub fn apply(hwnd: HWND, action: Action) {
                     }
                 }
                 // 频谱的增益是建分析器时定下的，这里改了要同步给分析器
-                st.analyzer.set_gain(st.cfg.spectrum_gain());
+                let g = st.cfg.spectrum_gain(st.spectrum_extra_db());
+                st.analyzer.set_gain(g);
                 crate::log::info(format!(
                     "增益调整：频谱 {:+.1} dB / VU {:+.1} dB",
                     st.cfg.input_gain_db, st.cfg.vu_gain_db
+                ));
+                let _ = st.cfg.save();
+            }
+        }),
+        Action::ToggleAutoLevel => STATE.with(|s| {
+            let mut borrow = s.borrow_mut();
+            if let Some(st) = borrow.as_mut() {
+                st.cfg.auto_level = !st.cfg.auto_level;
+                // 两种模式下这两个数的含义不同（自动=相对偏置/微调，
+                // 绝对=回环衰减补偿），切过去时换成本模式的默认值。
+                if st.cfg.auto_level {
+                    st.cfg.input_gain_db = crate::config::AUTO_SPECTRUM_OFFSET_DB;
+                    st.cfg.vu_gain_db = crate::config::AUTO_VU_TRIM_DB;
+                } else {
+                    st.cfg.input_gain_db = crate::config::ABS_INPUT_GAIN_DB;
+                    st.cfg.vu_gain_db = crate::config::ABS_VU_GAIN_DB;
+                }
+                let g = st.cfg.spectrum_gain(st.spectrum_extra_db());
+                st.analyzer.set_gain(g);
+                crate::log::info(format!(
+                    "自动电平：{}（频谱 {:+.1} dB / VU {:+.1} dB）",
+                    if st.cfg.auto_level { "开" } else { "关" },
+                    st.cfg.input_gain_db,
+                    st.cfg.vu_gain_db
                 ));
                 let _ = st.cfg.save();
             }
@@ -440,7 +500,7 @@ pub fn run(cfg: Config, rx: Receiver<crate::audio::AudioChunk>, init_rx: Receive
         let analyzer = Analyzer::new(
             cfg.fft_size,
             sample_rate,
-            cfg.spectrum_gain(),
+            cfg.spectrum_gain(0.0),
             cfg.decay,
             cfg.peak_fall,
         );
@@ -467,9 +527,10 @@ pub fn run(cfg: Config, rx: Receiver<crate::audio::AudioChunk>, init_rx: Receive
                 bar: MenuBar::default(),
                 hover: None,
                 drag: None,
-                vu_peak_dbfs: -120.0,
-                vu_peak_ptr: -120.0,
-                vu_peak_logged: -120.0,
+                auto: AutoLevel::new(),
+                diag_t: 0.0,
+                diag_min: f32::MAX,
+                diag_max: f32::MIN,
                 axis_alpha: 0.0,
             });
         });
@@ -974,13 +1035,8 @@ unsafe fn render_frame(hwnd: HWND) {
         // 设备换了（换了耳机/改了采样率）就重建分析器
         let rate = crate::audio::SAMPLE_RATE.load(std::sync::atomic::Ordering::Relaxed) as f32;
         if rate > 0.0 && (rate - st.analyzer.device_rate()).abs() > 1.0 {
-            st.analyzer = Analyzer::new(
-                st.cfg.fft_size,
-                rate,
-                st.cfg.spectrum_gain(),
-                st.cfg.decay,
-                st.cfg.peak_fall,
-            );
+            let g = st.cfg.spectrum_gain(st.spectrum_extra_db());
+            st.analyzer = Analyzer::new(st.cfg.fft_size, rate, g, st.cfg.decay, st.cfg.peak_fall);
         }
 
         // 收取音频：混单声道喂频谱，左右声道喂 VU 表
@@ -1001,23 +1057,49 @@ unsafe fn render_frame(hwnd: HWND) {
             vu_l_rms = vu_l_rms.max(l);
             vu_r_rms = vu_r_rms.max(r);
         }
-        let vg = st.cfg.vu_gain();
+        // 自动参考电平：慢速跟踪节目平均电平，把它当作零点。
+        // 整体音量只是一个常数偏移，被参考电平原样抵消，
+        // 所以 VU 指针与频谱柱高都不再随音源音量漂移。
+        let raw_dbfs = 20.0 * vu_l_rms.max(vu_r_rms).max(1e-7).log10();
+        st.auto.update(raw_dbfs, dt);
+
+        let vg = st.cfg.vu_gain(st.vu_extra_db());
         st.vu_l.update(vu_l_rms * vg, dt);
         st.vu_r.update(vu_r_rms * vg, dt);
+        let sg = st.cfg.spectrum_gain(st.spectrum_extra_db());
+        st.analyzer.set_gain(sg);
         st.analyzer.tick(dt);
 
-        // VU 诊断：把"设备上真实多少 dBFS"和"表针指到多少 dB"都记下来，
-        // 峰值每抬高 0.5 dB 记一行，方便照着标定增益。
+        // 电平诊断：每秒记一行 —— 原始电平、参考电平、修正量、指针区间、频谱最高柱。
+        // 指针读数落在 -3 ~ 0 dB、频谱最高柱落在量程中段，就说明归一化在正常工作。
         {
-            let raw_dbfs = 20.0 * vu_l_rms.max(vu_r_rms).max(1e-7).log10();
-            st.vu_peak_dbfs = st.vu_peak_dbfs.max(raw_dbfs);
-            st.vu_peak_ptr = st.vu_peak_ptr.max(st.vu_l.level_db).max(st.vu_r.level_db);
-            if st.vu_peak_dbfs > st.vu_peak_logged + 0.5 {
-                st.vu_peak_logged = st.vu_peak_dbfs;
+            let needle = st.vu_l.level_db.max(st.vu_r.level_db);
+            st.diag_t += dt;
+            st.diag_min = st.diag_min.min(needle);
+            st.diag_max = st.diag_max.max(needle);
+            if st.diag_t >= 1.0 {
+                st.diag_t = 0.0;
+                let top = st
+                    .analyzer
+                    .fine_bands
+                    .iter()
+                    .copied()
+                    .fold(0.0f32, f32::max);
+                let top_db = crate::spectrum_fb2k::DB_MIN
+                    + top * (crate::spectrum_fb2k::DB_MAX - crate::spectrum_fb2k::DB_MIN);
                 crate::log::info(format!(
-                    "VU 峰值：原始 {:.1} dBFS / 指针 {:.1} dB",
-                    st.vu_peak_dbfs, st.vu_peak_ptr
+                    "电平：原始 {:.1} dBFS / 参考 {:.1} dBFS / 修正 {:+.1} dB / 指针 {:.1} dB（{:.1}~{:.1}）/ 频谱最高柱 {:+.1} dB（未夹紧 {:+.1}）",
+                    raw_dbfs,
+                    st.auto.reference_db(),
+                    st.auto.correction_db(),
+                    needle,
+                    st.diag_min,
+                    st.diag_max,
+                    top_db,
+                    st.analyzer.fine_top_db
                 ));
+                st.diag_min = needle;
+                st.diag_max = needle;
             }
         }
 
@@ -1147,8 +1229,8 @@ unsafe fn render_frame(hwnd: HWND) {
             };
             match st.cfg.vu_style {
                 VuStyle::Teac => {
-                    st.vu_l_teac.draw(&mut st.canvas, m1, ll, lp);
-                    st.vu_r_teac.draw(&mut st.canvas, m2, rl, rp);
+                    st.vu_l_teac.draw(&mut st.canvas, m1, ll);
+                    st.vu_r_teac.draw(&mut st.canvas, m2, rl);
                 }
                 VuStyle::Photo => {
                     st.vu_l_photo.draw(&mut st.canvas, m1, ll, lp, st.cfg.vu_leds);

@@ -1,6 +1,7 @@
 //! WinSpectrum：Windows 端 Winamp 风格频谱可视化。
 
 pub mod analyzer;
+pub mod autolevel;
 pub mod config;
 pub mod font;
 pub mod log;

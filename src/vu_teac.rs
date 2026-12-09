@@ -27,6 +27,13 @@ pub const SLOT_ASPECT: f32 = 1.62;
 const REST_DB: f32 = -25.5;
 const REST_FRAME: f32 = 0.0;
 
+/// PEAK 灯的点灯阈值（dB）。
+///
+/// 灯跟着**指针自己的读数**走（不是另来一个"快起慢落"的峰值跟随器——
+/// 那玩意比指针快得多，灯会抢在指针进红区之前就亮了）。
+/// 所以指针扫到 +2.5 dB 时灯才亮，灯亮就等于指针已经进了深红区。
+const PEAK_LAMP_DB: f32 = 2.5;
+
 /// PEAK 灯在底图上的位置与尺寸（来自原素材的灯增量数据）。
 const LAMP_X: u32 = 940;
 const LAMP_Y: u32 = 221;
@@ -167,8 +174,8 @@ impl VuTeacPanel {
         VuTeacPanel
     }
 
-    /// 画一个表头。level/peak 为该通道电平（dB）。
-    pub fn draw(&self, canvas: &mut Canvas, area: Rect, level_db: f32, peak_db: f32) {
+    /// 画一个表头。level 为该通道电平（dB），表针与 PEAK 灯都用它。
+    pub fn draw(&self, canvas: &mut Canvas, area: Rect, level_db: f32) {
         if area.w <= 0 || area.h <= 0 {
             return;
         }
@@ -184,8 +191,8 @@ impl VuTeacPanel {
             blit_opaque(canvas, p, ox, oy, dw, dh);
         }
 
-        // PEAK 灯：电平越过 0 dB 时点亮
-        if peak_db > 0.0 {
+        // PEAK 灯：指针读数越过 +2.5 dB 时点亮（和指针同一个读数，不抢跑）
+        if level_db > PEAK_LAMP_DB {
             if let Some(l) = lamp() {
                 let dx = ox + (LAMP_X as f32 * sx).round() as i32;
                 let dy = oy + (LAMP_Y as f32 * sy).round() as i32;

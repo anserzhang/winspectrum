@@ -48,6 +48,7 @@ const ID_VU: usize = 1023;
 const ID_CENTER: usize = 1024;
 const ID_MENUBAR: usize = 1025;
 const ID_WINDOW_VIS: usize = 1026;
+const ID_AUTO_LEVEL: usize = 1027;
 const ID_OPEN_CONFIG: usize = 1031;
 const ID_OPEN_LOG: usize = 1032;
 const ID_QUIT: usize = 1040;
@@ -359,6 +360,8 @@ pub fn show_menu(tray_hwnd: HWND) {
         add_item(menu, ID_PEAKS, "峰值指示", st.show_peaks);
         add_item(menu, ID_VU, "VU 电平表", st.show_vu);
         add_item(menu, ID_MENUBAR, "顶部菜单栏", st.menu_bar);
+        // 自动电平：打开时指针与频谱柱高不随音源音量漂移（音量自适应）。
+        add_item(menu, ID_AUTO_LEVEL, "自动电平（音量自适应）", st.auto_level);
         add_item(menu, ID_CENTER, "窗口居中", false);
         // 最小化之后还能从托盘把窗口拉回来。
         // 文案跟着窗口状态走，并且不打勾——之前固定写"显示主窗口"还带个勾，
@@ -423,6 +426,7 @@ pub fn show_menu(tray_hwnd: HWND) {
             ID_PEAKS => Action::TogglePeaks,
             ID_VU => Action::ToggleVu,
             ID_MENUBAR => Action::ToggleMenuBar,
+            ID_AUTO_LEVEL => Action::ToggleAutoLevel,
             ID_CENTER => Action::CenterWindow,
             ID_WINDOW_VIS => {
                 let main = crate::app::main_hwnd();

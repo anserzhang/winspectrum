@@ -81,13 +81,11 @@ fn main() -> std::io::Result<()> {
         &mut canvas,
         Rect { x: 0, y: vu_area.y, w: mw, h: vu_area.h },
         -0.5,
-        0.2,
     );
     panel_r.draw(
         &mut canvas,
         Rect { x: mw, y: vu_area.y, w: vu_area.w - mw, h: vu_area.h },
         -6.0,
-        -4.0,
     );
 
     // 顶：菜单栏（和主窗口同一份绘制代码）
@@ -126,7 +124,6 @@ fn main() -> std::io::Result<()> {
         &mut pc,
         Rect { x: 0, y: 0, w: pw as i32, h: ph as i32 },
         0.0,
-        -1.0,
     );
     let mut prgba = Vec::with_capacity(pc.px.len());
     for c in pc.px.chunks_exact(4) {

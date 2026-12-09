@@ -51,6 +51,10 @@ pub struct Analyzer {
     pub fine_bands: Vec<f32>,
     /// 细对数频段的峰值（0..1）
     pub fine_peaks: Vec<f32>,
+    /// 最近一帧里最高的细频段电平（dB，未夹紧到量程）。
+    ///
+    /// 用来判断"柱顶是不是被量程削平了"：夹紧之后只看 0..1 看不出来。
+    pub fine_top_db: f32,
     /// 最近一帧的时域波形，供示波器使用
     pub scope: Vec<f32>,
     edges: Vec<f32>,
@@ -119,6 +123,7 @@ impl Analyzer {
             peaks: vec![0.0; WINAMP_BANDS.len()],
             fine_bands: vec![0.0; FINE_BANDS],
             fine_peaks: vec![0.0; FINE_BANDS],
+            fine_top_db: -120.0,
             scope: vec![0.0; 1024],
             edges,
             fine_edges,
@@ -186,7 +191,7 @@ impl Analyzer {
         );
         // 细频段照抄 foo_vis 组件：逐帧瞬时值，不做时间平滑。
         // 组件的柱顶是会随窗函数的 scalloping 上下抖的，平滑掉了就不像。
-        Self::fill_bands(
+        self.fine_top_db = Self::fill_bands(
             &self.mags,
             &self.fine_edges,
             &mut self.raw_fine,
@@ -212,6 +217,7 @@ impl Analyzer {
     /// `smooth` 是时间轴一阶低通系数（0 = 不平滑，逐帧瞬时值）。
     /// 细频段传 0，保持组件那种"柱顶随相位轻微上下抖"的手感。
     /// `min_db` / `max_db` 是这一组频段的 dB 量程，两端夹紧到 0..1。
+    /// 返回这一组里最高的频段电平（dB，**未夹紧**）。
     fn fill_bands(
         mags: &[f32],
         edges: &[f32],
@@ -220,8 +226,9 @@ impl Analyzer {
         min_db: f32,
         max_db: f32,
         smooth: f32,
-    ) {
+    ) -> f32 {
         let half = mags.len();
+        let mut top_db = -120.0f32;
         for i in 0..out.len() {
             let lo = (edges[i] / bin_hz).floor() as isize;
             let hi = (edges[i + 1] / bin_hz).ceil() as isize;
@@ -247,6 +254,9 @@ impl Analyzer {
                 peak
             };
             let db = 20.0 * mag.max(1e-7).log10();
+            if db > top_db {
+                top_db = db;
+            }
             let level = ((db - min_db) / (max_db - min_db)).clamp(0.0, 1.0);
             if smooth > 0.0 {
                 out[i] = out[i] * smooth + level * (1.0 - smooth);
@@ -254,6 +264,7 @@ impl Analyzer {
                 out[i] = level;
             }
         }
+        top_db
     }
 
     /// 每个渲染帧调用一次，按 dt 做跌落与峰值回落。
