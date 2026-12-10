@@ -59,10 +59,14 @@ fn main() {
 }
 
 #[cfg(windows)]
-const HELP_TEXT: &str = "WinSpectrum 0.1.0 - Winamp 风格频谱可视化\n\
+const HELP_TEXT: &str = concat!(
+    "WinSpectrum ",
+    env!("CARGO_PKG_VERSION"),
+    " - Winamp 风格频谱可视化\n\
 音频源：Windows 默认播放设备的系统音频（WASAPI loopback）\n\
 配置文件：%APPDATA%\\WinSpectrum\\config.toml\n\
 日志文件：%APPDATA%\\WinSpectrum\\winspectrum.log\n\
 \n\
 控制菜单：右键系统托盘里的 WinSpectrum 图标，或按 Ctrl+Alt+M\n\
-热键：Ctrl+Alt+S 模式 | Ctrl+Alt+W 窗口形态 | Ctrl+Alt+F 全屏 | Ctrl+Alt+P 峰值 | Ctrl+Alt+V VU 表 | Ctrl+Alt+Q 退出";
+热键：Ctrl+Alt+S 模式 | Ctrl+Alt+W 窗口形态 | Ctrl+Alt+F 全屏 | Ctrl+Alt+P 峰值 | Ctrl+Alt+V VU 表 | Ctrl+Alt+Q 退出"
+);

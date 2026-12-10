@@ -174,6 +174,11 @@ Qobuz、Spotify 桌面版都会把声音输出到系统默认播放设备。Wind
 
 - 播放设备要一致：Windows 设置 → 系统 → 声音 → 输出设备选哪个，WinSpectrum 就抓哪个；
   换设备后它会在 3 秒内自动重连（不用重启程序）。
+- **设备空闲不会再重建采集**：播放器暂停时回环流会停住不送包（`GetNextPacketSize` 一直返回 0
+  还不报错），旧版本把这当成"设备可能已切换"，于是每 3 秒重建一次客户端——日志被刷屏，
+  而且每次重建都有一秒左右的采集空档。现在改成：没数据就**继续等**，
+  每 2 秒查一次默认输出设备的 ID，**只有设备真的换了才重建**；
+  同一个错误反复出现时也只隔 10 秒才记一条日志。
 - 抓到的是**声卡实际送出去的信号**，已经过了播放器的输出音量，所以默认比 foobar2000 组件
   的读数低不少 —— 自动电平模式会把这段差值自动补回来，详见「电平标定」一节。
 - 独占模式（WASAPI Exclusive）播放的应用可能绕过混音器抓不到；主流播放器默认都是共享模式，正常可用。
@@ -265,6 +270,17 @@ dB 刻度（左侧）和频率刻度（底部）**平时是隐藏的**，频谱�
 **没有** `vcruntime140.dll` / `libgcc_s_seh-1.dll` / `libwinpthread-1.dll` 这类运行库依赖，
 所以对方**不用装 VC++ 运行库、MinGW 运行库，也不用装任何第三方 DLL**。
 表盘、指针标定、托盘图标等素材已经用 `include_bytes!` 内嵌进 exe，不带 `assets/` 目录也能正常显示。
+**exe 自己的图标（资源管理器里显示的那个）也已经编进 PE 资源段**，
+文件属性里也有版本号、文件名、说明——而且这一段**不需要 windres / rc.exe / Windows SDK**：
+
+| 工具 | 干什么 | 有没有它 |
+| --- | --- | --- |
+| `windres`（MinGW 自带） | 编译 `.rc` → 资源对象 | 这台机器**没有** |
+| `rc.exe`（Windows SDK 自带） | 同上 | 这台机器**没有** |
+| `embedinator`（纯 Rust） | 自己写 COFF 目标文件，用链接器重定位把资源目录里的数据 RVA 填对 | 就是靠它 |
+
+`build.rs` 从 `assets/winspectrum.ico` 里取出最大的一档 PNG 塞成 `RT_ICON`，
+Windows 会按需要缩放到其它尺寸。
 
 对方机器上要注意这几件事：
 
@@ -402,6 +418,10 @@ cargo build --release
 # 产物：target\release\winspectrum.exe
 ```
 
+> 图标资源由 `build.rs` 用纯 Rust 的资源编译器生成，
+> **不需要 `windres` / `rc.exe` / Windows SDK**（GNU 工具链的 `--minimal`  profile 里本来就没有 windres）。
+> 唯一的额外要求是首次构建时能联网从 crates.io 拉 `embedinator` 这个构建期依赖。
+
 或直接用仓库里的脚本（按当前默认 host 构建）：
 
 ```powershell
@@ -429,8 +449,10 @@ assets/
 ├── led_on.png         # LED 灯珠图集（点亮态）
 ├── led_off.png        # LED 灯珠图集（熄灭态）
 └── tray.ico           # 托盘图标（由 tools/make_tray_icon.py 生成，内嵌进 exe）
+build.rs               # 构建脚本：把应用图标编成 PE 资源（纯 Rust，不需要 windres / rc.exe）
 src/
 ├── analyzer.rs        # FFT + Winamp 19 段 / 细对数频段 + 跌落峰值模型
+├── autolevel.rs       # 自动参考电平（AGC）：节目平均电平当零点，读数不随音量漂
 ├── resample.rs        # 抗混叠 FIR + 整数倍抽取（192 kHz → 48 kHz）
 ├── render.rs          # 纯软件渲染器：柱状频谱、示波器、渐变
 ├── spectrum_fb2k.rs   # foo_vis 观感频谱（静态层缓存 + 网格置顶）

@@ -64,16 +64,34 @@ pub fn capture_loop(tx: Sender<AudioChunk>, init: Sender<f32>) -> Result<(), Str
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    // 设备被拔出/切换默认输出时会中断，这里持续重连
+    // 设备被拔出/切换默认输出时会中断，这里持续重连。
+    // 同一个错误反复出现时不要刷屏（设备真不在的时候每 0.5 秒一条能把日志冲爆），
+    // 只在错误内容变了、或者隔了 10 秒才再记一条。
+    let mut last_err = String::new();
+    let mut last_log = std::time::Instant::now();
     loop {
         match capture_once(&tx, &init) {
             Ok(()) => return Ok(()),
             Err(e) => {
-                crate::log::warn(format!("采集中断：{e}，1 秒后重连"));
-                std::thread::sleep(std::time::Duration::from_secs(1));
+                let now = std::time::Instant::now();
+                if e != last_err || now.duration_since(last_log) >= std::time::Duration::from_secs(10)
+                {
+                    crate::log::warn(format!("采集中断：{e}，0.5 秒后重连"));
+                    last_err = e.clone();
+                    last_log = now;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
             }
         }
     }
+}
+
+/// 取当前默认播放设备的 ID（用户换了设备就变了）。
+unsafe fn default_device_id() -> Option<String> {
+    let enumerator = create_enumerator().ok()?;
+    let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+    let id = device.GetId().ok()?;
+    Some(id.to_string().ok()?)
 }
 
 /// 读默认输出端点的主音量：返回 (dB, 0..1 的标量)。
@@ -154,10 +172,14 @@ fn capture_once(tx: &Sender<AudioChunk>, init: &Sender<f32>) -> Result<(), Strin
         ));
 
         let mut mono: Vec<f32> = Vec::with_capacity(4096);
-        // 设备在"空闲 <-> 播放"之间切换时，回环流可能被驱动作废，
-        // 而 GetNextPacketSize 只返回 0 不报错——必须自己盯着，
-        // 长时间拿不到包就返回错误让外层重连，否则会一直哑着。
+        // 记下当前设备的 ID：后面用它判断"是不是真的换了设备"。
+        let device_id = device.GetId().ok().and_then(|id| id.to_string().ok());
+        // 设备空闲时，回环流会停住不送包（GetNextPacketSize 一直返回 0，也不报错）。
+        // 这种情况下**不能**当成故障去重建客户端：重建会带来一秒左右的采集空档，
+        // 而且日志会被"采集中断"刷屏。正确的做法是继续等，
+        // 只在"默认设备真的换了"或者"长时间一点数据都没有"时才重建。
         let mut idle = std::time::Duration::ZERO;
+        let mut check = std::time::Duration::ZERO;
         loop {
             let packet = match capture.GetNextPacketSize() {
                 Ok(p) => p,
@@ -165,13 +187,25 @@ fn capture_once(tx: &Sender<AudioChunk>, init: &Sender<f32>) -> Result<(), Strin
             };
             if packet == 0 {
                 idle += std::time::Duration::from_millis(8);
-                if idle > std::time::Duration::from_secs(3) {
-                    return Err("回环流 3 秒没有数据，设备可能已切换".to_string());
+                check += std::time::Duration::from_millis(8);
+                if check >= std::time::Duration::from_secs(2) {
+                    check = std::time::Duration::ZERO;
+                    // 设备换了？换了才重建。
+                    if let (Some(cur), Some(old)) = (default_device_id(), device_id.as_ref()) {
+                        if &cur != old {
+                            return Err("默认输出设备已切换".to_string());
+                        }
+                    }
+                    // 设备没换但长时间一个包都没有：流可能真的死了，重建一次。
+                    if idle >= std::time::Duration::from_secs(60) {
+                        return Err("回环流 60 秒没有数据，重建采集".to_string());
+                    }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(4));
                 continue;
             }
             idle = std::time::Duration::ZERO;
+            check = std::time::Duration::ZERO;
 
             let mut data: *mut u8 = std::ptr::null_mut();
             let mut frames: u32 = 0;
