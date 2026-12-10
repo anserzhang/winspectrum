@@ -1,6 +1,6 @@
 [package]
 name = "winspectrum"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 description = "Winamp 风格的 Windows 系统音频频谱可视化（WASAPI loopback）"
 license = "MIT"
@@ -25,8 +25,8 @@ png = "0.17"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 
-# 纯 Rust 的资源编译器：不需要 windres / rc.exe / Windows SDK，
-# 就能把图标编成 PE 资源段（这台机器的 GNU 工具链没有 windres）。
+# 纯 Rust 的资源编译器：只在系统里没有 windres / rc.exe / llvm-rc 时兜底
+# （那时图标退化成单张 256 PNG，版本信息照常写）。
 [build-dependencies]
 embedinator = "0.1"
 

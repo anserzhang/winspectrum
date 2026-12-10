@@ -1,2 +1,4 @@
 /target
 preview_vu0.png
+__pycache__/
+*.pyc

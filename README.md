@@ -270,17 +270,32 @@ dB 刻度（左侧）和频率刻度（底部）**平时是隐藏的**，频谱�
 **没有** `vcruntime140.dll` / `libgcc_s_seh-1.dll` / `libwinpthread-1.dll` 这类运行库依赖，
 所以对方**不用装 VC++ 运行库、MinGW 运行库，也不用装任何第三方 DLL**。
 表盘、指针标定、托盘图标等素材已经用 `include_bytes!` 内嵌进 exe，不带 `assets/` 目录也能正常显示。
-**exe 自己的图标（资源管理器里显示的那个）也已经编进 PE 资源段**，
-文件属性里也有版本号、文件名、说明——而且这一段**不需要 windres / rc.exe / Windows SDK**：
+**exe 自己的图标（资源管理器里显示的那个）以标准的多尺寸 `RT_GROUP_ICON` 编进了 PE 资源段**，
+文件属性里也有版本号、文件名、中文说明：
 
-| 工具 | 干什么 | 有没有它 |
+| 尺寸 | 16 | 24 | 32 | 48 | 64 | 128 | 256 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 资源管理器 / 任务栏 / Alt-Tab | 各取各的**原生图**，不再缩放 | | | | | | |
+
+![图标尺寸](docs/icon_sizes.png)
+
+左边是旧做法（只有一张 256 PNG，Windows 缩到 16 px）：发虚、颜色发灰；
+右边是新做法（图标组里直接带原生 16×16）：边缘锐利。
+
+`build.rs` 现场生成一份 `.rc`（`ICON` 语句 + `VERSIONINFO` 块），再交给资源编译器编译：
+
+| 工具 | 干什么 | 本机有没有 |
 | --- | --- | --- |
-| `windres`（MinGW 自带） | 编译 `.rc` → 资源对象 | 这台机器**没有** |
-| `rc.exe`（Windows SDK 自带） | 同上 | 这台机器**没有** |
-| `embedinator`（纯 Rust） | 自己写 COFF 目标文件，用链接器重定位把资源目录里的数据 RVA 填对 | 就是靠它 |
+| `windres`（GNU binutils / mingw-w64） | 编译 `.rc` → 资源对象 | **有**（`C:\tools\mingw64\bin\windres.exe`） |
+| `rc.exe`（Windows SDK 自带） | 同上 | 没有 |
+| `llvm-rc`（LLVM 自带） | 同上 | 没有 |
+| `embedinator`（纯 Rust） | 兜底：自己写 COFF 目标文件，只塞最大的 256 PNG 一档 | 一直都在 |
 
-`build.rs` 从 `assets/winspectrum.ico` 里取出最大的一档 PNG 塞成 `RT_ICON`，
-Windows 会按需要缩放到其它尺寸。
+三种资源编译器的产物都是**同一棵资源树**（图标组 + 版本信息），所以文件属性里的中文说明
+在哪种编译器下都显示正常——GNU windres 自己不做编码转换，`build.rs` 给它加 `-c 65001`
+（按 UTF-8 读源码再转成 UTF-16）；Windows SDK 的 `rc.exe` 则直接吃 UTF-16 的 `.rc`。
+
+核对用：`tools/pe_resources.py` 列出 exe 里的资源树，`tools/pe_version.py` 读版本信息。
 
 对方机器上要注意这几件事：
 
@@ -418,9 +433,26 @@ cargo build --release
 # 产物：target\release\winspectrum.exe
 ```
 
-> 图标资源由 `build.rs` 用纯 Rust 的资源编译器生成，
-> **不需要 `windres` / `rc.exe` / Windows SDK**（GNU 工具链的 `--minimal`  profile 里本来就没有 windres）。
-> 唯一的额外要求是首次构建时能联网从 crates.io 拉 `embedinator` 这个构建期依赖。
+> rustup 的 `--minimal` profile 里**没有 windres**，图标资源会退回到纯 Rust 的 `embedinator`：
+> 只有一张 256 PNG，Windows 自己缩放，小尺寸略软。
+>
+> 想要**标准的多尺寸图标**（16 / 24 / 32 / 48 / 64 / 128 / 256 各一张原生图），
+> 装一个资源编译器就行：Windows 上最省事的是 GNU binutils 的 `windres`
+> （Windows SDK 的 `rc.exe`、LLVM 的 `llvm-rc` 也认）。`build.rs` 会自己找，顺序是
+> 环境变量 `WINDRES` / `RC` / `LLVM_RC` → `PATH` 里的同名命令；
+> 找不到也不会编译失败，只是图标退化成单张 256 PNG。
+>
+> ```powershell
+> # 例 1：装 mingw-w64 的 binutils（MSYS2 环境）
+> pacman -S mingw-w64-x86_64-binutils
+>
+> # 例 2：直接指到现成的 windres（便携版 binutils 解压到 C:\tools\mingw64 即可）
+> $env:WINDRES = 'C:\tools\mingw64\bin\windres.exe'
+> cargo build --release
+> ```
+>
+> GNU 的 `windres` 要用 C 预处理器处理 `.rc`（默认找同目录下的 `gcc`），
+> 所以 binutils 那套得放在一起；只解压 `bin/` 时还要带上 `libexec/gcc/*/cc1.exe`。
 
 或直接用仓库里的脚本（按当前默认 host 构建）：
 
@@ -449,7 +481,7 @@ assets/
 ├── led_on.png         # LED 灯珠图集（点亮态）
 ├── led_off.png        # LED 灯珠图集（熄灭态）
 └── tray.ico           # 托盘图标（由 tools/make_tray_icon.py 生成，内嵌进 exe）
-build.rs               # 构建脚本：把应用图标编成 PE 资源（纯 Rust，不需要 windres / rc.exe）
+build.rs               # 构建脚本：生成 .rc，把多尺寸图标 + 版本信息编成 PE 资源（windres / rc.exe / llvm-rc，退回 embedinator）
 src/
 ├── analyzer.rs        # FFT + Winamp 19 段 / 细对数频段 + 跌落峰值模型
 ├── autolevel.rs       # 自动参考电平（AGC）：节目平均电平当零点，读数不随音量漂
@@ -481,6 +513,7 @@ tools/                 # 测量 / 提取 / 生成脚本（Python，需要 PIL、
 | `panel_angles.py` / `dump_calib.py` / `panel_diff.py` / `measure_needle.py` | 表盘刻度角、指针标定、逐像素比对 |
 | `needle_angle.py` | 从连拍截图里量 VU 指针角度，用来看指针抖不抖、准不准 |
 | `pe_imports.py` | 解析 exe 的 PE 导入表，核对只依赖 Windows 系统 DLL（判断能不能直接分发） |
+| `pe_resources.py` / `pe_version.py` | 列出 exe 的资源树（图标组有几档、多大）和版本信息 |
 | `analyze_fb2k_grid.py` / `sample_fb2k_colors.py` | 量组件网格、采样组件配色 |
 | `extract_fb2k_assets.py` / `extract_vu_panel.py` | 从组件 DLL / .bin 里提取素材 |
 | `make_vu_assets.py` / `make_vu_panel.py` / `make_tray_icon.py` | 生成 `assets/` 里的资源 |
@@ -492,7 +525,7 @@ tools/                 # 测量 / 提取 / 生成脚本（Python，需要 PIL、
 DSP 和渲染部分不依赖 Windows，可以直接在 Linux/macOS 上跑单元测试或出预览图：
 
 ```bash
-cargo test          # 19 项自测：分频映射、跌落模型、VU 刻度、VU 弹道、自动电平、坐标轴浮层、渲染颜色……
+cargo test          # 20 项自测：分频映射、跌落模型、VU 刻度、VU 弹道、自动电平、坐标轴浮层、渲染颜色……
 cargo run --bin preview -- preview.png
 ```
 
